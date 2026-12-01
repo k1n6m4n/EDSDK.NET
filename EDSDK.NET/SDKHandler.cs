@@ -1225,8 +1225,19 @@ namespace EDSDK.NET
                     IntPtr s = stream;
                     stream = IntPtr.Zero;
                     if (s != IntPtr.Zero) { Error = EdsRelease(s); }
-                    //stop the live view
-                    SetSetting(PropID_Evf_OutputDevice, LVoff ? 0 : EvfOutputDevice_TFT);
+                    //stop the live view - from a pool (MTA) thread, not from here. This
+                    //thread is STA, so SetSetting -> ExecuteSafely handed the call to the
+                    //STA execution loop, which has no message loop; now and then
+                    //EdsSetPropertyData(Evf_OutputDevice) never returned there, holding
+                    //ExecLock for good, and every later shot timed out on the lock
+                    //(QBooth 01-12-2026: reproduced on a 1200D with External flash mode,
+                    //dump = execution loop inside EdsSetPropertyData, this thread waiting
+                    //in ExecuteSafely). Every other SetSetting the app makes comes from a
+                    //pool thread and runs inline under ExecLock: same route here.
+                    uint outputDevice = LVoff ? 0 : EvfOutputDevice_TFT;
+                    var off = System.Threading.Tasks.Task.Run(() => SetSetting(PropID_Evf_OutputDevice, outputDevice));
+                    try { off.Wait(); }
+                    catch (AggregateException ae) when (ae.InnerException != null) { throw ae.InnerException; }
                 }
                 catch (Exception ex)
                 {

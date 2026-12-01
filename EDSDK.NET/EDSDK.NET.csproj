@@ -15,9 +15,12 @@
     <!-- 1.4.0: only one live-view loop at a time; a repeated Evf_OutputDevice
          report no longer starts a second DownloadEvf thread (counted in
          LiveViewStats as "second start(s) skipped"). -->
-    <Version>1.4.0</Version>
-    <AssemblyVersion>1.4.0.0</AssemblyVersion>
-    <FileVersion>1.4.0.0</FileVersion>
+    <!-- 1.5.0: the live-view loop's closing "output device off" runs on a pool
+         thread instead of the STA execution loop, where it could hang for good
+         holding ExecLock (External flash lock-up). -->
+    <Version>1.5.0</Version>
+    <AssemblyVersion>1.5.0.0</AssemblyVersion>
+    <FileVersion>1.5.0.0</FileVersion>
     <Company>Kingman Husada</Company>
     <Product>EDSDK.NET (QBooth patched)</Product>
   </PropertyGroup>
