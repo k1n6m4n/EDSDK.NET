@@ -94,7 +94,17 @@ namespace EDSDK.NET
 
         // Live-view counters (frames, "not ready" answers) since the current live
         // view started — read by the caller for its log.
-        private long _evfFrames, _evfNotReady, _evfStartTicks;
+        private long _evfFrames, _evfNotReady, _evfStartTicks, _evfDupStarts;
+
+        // One live-view loop at a time. The camera can report Evf_OutputDevice more
+        // than once while live view is on, and each report used to start another
+        // DownloadEvf thread: two loops fighting over the SDK lock, and CloseSession
+        // joining only the newest (QBooth Client Logs 01-12-2026: two DownloadEvf
+        // threads in a 750D dump). Both fields are guarded by _lvStateLock; the loop
+        // checks IsLiveViewOn under it too, so "still running" is never stale.
+        private readonly object _lvStateLock = new object();
+        private bool _lvLoopRunning;
+        private int _lvGeneration;
 
         /// <summary>Live-view counters since the current live view started:
         /// frames delivered, "not ready" answers and seconds running. For the
@@ -107,8 +117,10 @@ namespace EDSDK.NET
                 double secs = start == 0 ? 0 : (System.Diagnostics.Stopwatch.GetTimestamp() - start) / (double)System.Diagnostics.Stopwatch.Frequency;
                 long frames = Interlocked.Read(ref _evfFrames);
                 long notReady = Interlocked.Read(ref _evfNotReady);
+                long dups = Interlocked.Read(ref _evfDupStarts);
                 string perSec = secs > 0.5 ? $" ({frames / secs:0.0} fps, {notReady / secs:0.0} not-ready/s)" : "";
-                return $"{frames} frames, {notReady} not-ready in {secs:0.0}s{perSec}";
+                string dupText = dups > 0 ? $", {dups} second start(s) skipped" : "";
+                return $"{frames} frames, {notReady} not-ready in {secs:0.0}s{perSec}{dupText}";
             }
         }
 
@@ -1115,7 +1127,29 @@ namespace EDSDK.NET
         /// </summary>
         private void DownloadEvf()
         {
-            LVThread = STAThread.Create(delegate
+            int gen;
+            lock (_lvStateLock)
+            {
+                //a loop is already running and will keep running while IsLiveViewOn:
+                //a second one would only fight it for the SDK lock
+                if (_lvLoopRunning)
+                {
+                    Interlocked.Increment(ref _evfDupStarts);
+                    return;
+                }
+                _lvLoopRunning = true;
+                gen = ++_lvGeneration;
+            }
+
+            //clears the flag unless a newer loop owns it already
+            void EndLoop()
+            {
+                lock (_lvStateLock) { if (_lvGeneration == gen) _lvLoopRunning = false; }
+            }
+
+            try
+            {
+                LVThread = STAThread.Create(delegate
             {
                 IntPtr stream = IntPtr.Zero;
                 try
@@ -1131,11 +1165,22 @@ namespace EDSDK.NET
 
                     Interlocked.Exchange(ref _evfFrames, 0);
                     Interlocked.Exchange(ref _evfNotReady, 0);
+                    Interlocked.Exchange(ref _evfDupStarts, 0);
                     Interlocked.Exchange(ref _evfStartTicks, System.Diagnostics.Stopwatch.GetTimestamp());
 
                     //run live view
-                    while (IsLiveViewOn)
+                    while (true)
                     {
+                        //exit check and "not running" in one step, so DownloadEvf never
+                        //skips a start because of a loop that is already on its way out
+                        lock (_lvStateLock)
+                        {
+                            if (!IsLiveViewOn)
+                            {
+                                if (_lvGeneration == gen) _lvLoopRunning = false;
+                                break;
+                            }
+                        }
                         lock (STAThread.ExecLock)
                         {
                             //download current live view image
@@ -1187,12 +1232,20 @@ namespace EDSDK.NET
                 {
                     //Live view died. It used to stop here without a trace; report why
                     //so a frozen feed can be explained from the caller's log.
+                    EndLoop();
                     IsLiveViewOn = false;
                     if (stream != IntPtr.Zero) { try { EdsRelease(stream); } catch { } }
                     RaiseBackgroundError("LiveView", ex);
                 }
             });
-            LVThread.Start();
+                LVThread.Start();
+            }
+            catch
+            {
+                //the thread never started: the next Evf_OutputDevice may try again
+                EndLoop();
+                throw;
+            }
         }
 
         /// <summary>

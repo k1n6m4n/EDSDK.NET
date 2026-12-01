@@ -12,9 +12,12 @@
          instead of killing the process; SDKException carries code + name. -->
     <!-- 1.3.0: live-view loop unchanged except the EvfImageRef of every "not
          ready" retry is released (1.2.0 leaked it); LiveViewStats counters. -->
-    <Version>1.3.0</Version>
-    <AssemblyVersion>1.3.0.0</AssemblyVersion>
-    <FileVersion>1.3.0.0</FileVersion>
+    <!-- 1.4.0: only one live-view loop at a time; a repeated Evf_OutputDevice
+         report no longer starts a second DownloadEvf thread (counted in
+         LiveViewStats as "second start(s) skipped"). -->
+    <Version>1.4.0</Version>
+    <AssemblyVersion>1.4.0.0</AssemblyVersion>
+    <FileVersion>1.4.0.0</FileVersion>
     <Company>Kingman Husada</Company>
     <Product>EDSDK.NET (QBooth patched)</Product>
   </PropertyGroup>
